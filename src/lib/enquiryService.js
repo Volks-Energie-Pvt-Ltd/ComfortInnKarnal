@@ -247,14 +247,40 @@ export function formatWhatsAppMessage(enquiry, timestampIst) {
 
 function buildOpenWaUrl() {
   const baseUrl = (process.env.OPENWA_BASE_URL || DEFAULT_OPENWA_BASE_URL).trim().replace(/\/+$/, '');
-  const sendPath = (process.env.OPENWA_SEND_TEXT_PATH || DEFAULT_OPENWA_SEND_TEXT_PATH).trim();
+  const sessionId = (process.env.OPENWA_SESSION_ID || '').trim();
+  const explicitPath = (process.env.OPENWA_SEND_TEXT_PATH || '').trim();
+
+  let sendPath = explicitPath;
+  if (!sendPath) {
+    sendPath = sessionId
+      ? `/api/sessions/${encodeURIComponent(sessionId)}/messages/send-text`
+      : DEFAULT_OPENWA_SEND_TEXT_PATH;
+  } else if (sessionId && sendPath.includes('{sessionId}')) {
+    sendPath = sendPath.replace('{sessionId}', encodeURIComponent(sessionId));
+  }
+
   const normalizedPath = sendPath.startsWith('/') ? sendPath : `/${sendPath}`;
   return `${baseUrl}${normalizedPath}`;
 }
 
 function buildOpenWaBody(chatId, message) {
-  const format = (process.env.OPENWA_PAYLOAD_FORMAT || 'openwa').trim().toLowerCase();
-  if (format === 'flat') {
+  const explicitFormat = (process.env.OPENWA_PAYLOAD_FORMAT || '').trim().toLowerCase();
+  const sessionId = (process.env.OPENWA_SESSION_ID || '').trim();
+  const sendPath = (process.env.OPENWA_SEND_TEXT_PATH || '').trim().toLowerCase();
+  const isGatewayV2 =
+    explicitFormat === 'gateway' ||
+    explicitFormat === 'v2' ||
+    (!explicitFormat && (Boolean(sessionId) || sendPath.includes('/messages/send-text')));
+
+  if (isGatewayV2) {
+    // OpenWA self-hosted gateway (port 2785): POST /api/sessions/{sessionId}/messages/send-text
+    return {
+      chatId,
+      text: message,
+    };
+  }
+
+  if (explicitFormat === 'flat') {
     return {
       to: chatId,
       chatId,
@@ -263,7 +289,8 @@ function buildOpenWaBody(chatId, message) {
       text: message,
     };
   }
-  // Standard @open-wa/wa-automate Easy API /sendText format
+
+  // Legacy @open-wa/wa-automate Easy API /sendText format
   return {
     args: {
       to: chatId,
@@ -286,6 +313,7 @@ async function sendWhatsAppViaOpenWA({ chatId, message }) {
   };
 
   if (apiKey) {
+    headers['X-API-Key'] = apiKey;
     headers['api_key'] = apiKey;
   }
 
